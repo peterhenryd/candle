@@ -1,4 +1,6 @@
 //! Various optimization algorithms.
+
+use std::collections::HashMap;
 use candle::{Result, Tensor, Var};
 
 /// The interface optimizers should implement.
@@ -102,6 +104,7 @@ impl Default for ParamsAdamW {
 
 #[derive(Debug)]
 struct VarAdamW {
+    name: String,
     var: Var,
     first_moment: Var,
     second_moment: Var,
@@ -110,7 +113,7 @@ struct VarAdamW {
 #[derive(Debug)]
 pub struct AdamW {
     vars: Vec<VarAdamW>,
-    step_t: usize,
+    pub step_t: usize,
     params: ParamsAdamW,
 }
 
@@ -121,13 +124,15 @@ impl Optimizer for AdamW {
         let vars = vars
             .into_iter()
             .filter(|var| var.dtype().is_float())
-            .map(|var| {
+            .enumerate()
+            .map(|(i, var)| {
                 let dtype = var.dtype();
                 let shape = var.shape();
                 let device = var.device();
                 let first_moment = Var::zeros(shape, dtype, device)?;
                 let second_moment = Var::zeros(shape, dtype, device)?;
                 Ok(VarAdamW {
+                    name: format!("AdamW_{}", i),
                     var,
                     first_moment,
                     second_moment,
@@ -140,7 +145,6 @@ impl Optimizer for AdamW {
             step_t: 0,
         })
     }
-
     fn learning_rate(&self) -> f64 {
         self.params.lr
     }
@@ -197,5 +201,27 @@ impl AdamW {
 
     pub fn set_params(&mut self, params: ParamsAdamW) {
         self.params = params;
+    }
+
+    pub fn get_var_moments(&self) -> HashMap<String, Tensor> {
+        let mut map = HashMap::new();
+        for var in &self.vars {
+            map.insert(format!("{}_m0", var.name), var.first_moment.as_tensor().clone());
+            map.insert(format!("{}_m1", var.name), var.second_moment.as_tensor().clone());
+        }
+        map
+    }
+
+    pub fn load_var_moments(&mut self, map: &HashMap<String, Tensor>) -> Result<()> {
+        for var in &mut self.vars {
+            if let Some(m0) = map.get(&format!("{}_m0", var.name)) {
+                var.first_moment.set(m0)?;
+            }
+
+            if let Some(m1) = map.get(&format!("{}_m1", var.name)) {
+                var.second_moment.set(m1)?;
+            }
+        }
+        Ok(())
     }
 }
